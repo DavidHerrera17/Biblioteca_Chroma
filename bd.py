@@ -114,9 +114,6 @@ def obtener_todas_personas():
         personas.append(persona)
     return personas
 
-def borrar_persona(id_persona):
-    r.delete(f"persona:{id_persona}")
-    return True
 
 
 # =========================================================

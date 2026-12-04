@@ -1,3 +1,6 @@
+# Jimenez Herrera Jose David 23091115
+# Escudero Saavedra Jesus Eduardo 23090931
+# Diego Marín Aparicio  23090977
 import tkinter as tk
 from gui import AplicacionBiblioteca
 
