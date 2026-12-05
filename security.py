@@ -1,72 +1,106 @@
-import os
-from cryptography.fernet import Fernet
+"""Cifrado de datos personales (LFPDPPP).
 
-# Nombre del archivo donde guardaremos la llave maestra
-ARCHIVO_LLAVE = "llave_secreta.key"
+Método: Fernet (librería `cryptography`), cifrado simétrico autenticado:
+AES-128 en modo CBC + HMAC-SHA256. El HMAC detecta si alguien alteró el dato
+cifrado. Se cifra en la aplicación ANTES de enviar a MongoDB, así que la base
+(y cualquiera que lea su disco o un respaldo) solo ve texto ilegible.
+
+La llave vive en un archivo fuera de la base de datos (llave_secreta.key) y
+está en .gitignore. Sin ese archivo los datos no se pueden recuperar.
+"""
+import os
+from cryptography.fernet import Fernet, InvalidToken
+
+import config
+
+# Campos de la persona que se guardan cifrados en MongoDB.
+# Son los que identifican o permiten localizar a la persona.
+CAMPOS_CIFRADOS = ["nombre", "apellido_paterno", "apellido_materno", "fecha_nacimiento",
+                   "correo", "telefono", "calle_numero", "colonia"]
+
 
 def cargar_o_generar_llave():
-    """
-    Verifica si ya existe una llave de encriptación. 
-    Si no existe, crea una nueva y la guarda en un archivo.
-    Retorna el objeto Fernet listo para usarse.
-    """
-    if not os.path.exists(ARCHIVO_LLAVE):
-        # Generar una nueva llave
+    """Lee la llave maestra; si no existe la crea y la guarda en archivo."""
+    if not os.path.exists(config.ARCHIVO_LLAVE):
         llave = Fernet.generate_key()
-        with open(ARCHIVO_LLAVE, "wb") as archivo_llave:
-            archivo_llave.write(llave)
-        print("Nueva llave de encriptación generada y guardada.")
+        with open(config.ARCHIVO_LLAVE, "wb") as f:
+            f.write(llave)
+        print("Nueva llave de cifrado generada y guardada.")
     else:
-        # Leer la llave existente
-        with open(ARCHIVO_LLAVE, "rb") as archivo_llave:
-            llave = archivo_llave.read()
-            
+        with open(config.ARCHIVO_LLAVE, "rb") as f:
+            llave = f.read()
     return Fernet(llave)
 
-# Inicializamos el motor de encriptación globalmente para usarlo en las funciones
+
 cifrador = cargar_o_generar_llave()
 
+
+# ---------------------------- Texto ---------------------------------------
 def encriptar_texto(texto):
-    """
-    Toma un texto plano (str) y lo devuelve encriptado (str).
-    """
+    """str -> token Fernet (str). Todo token empieza con 'gAAAAA'."""
     if not texto:
         return ""
-    
-    # Fernet requiere que el texto esté en formato de bytes, por eso usamos .encode()
-    texto_bytes = texto.encode('utf-8')
-    token_cifrado = cifrador.encrypt(texto_bytes)
-    
-    # Devolvemos un string normal para que Redis lo guarde fácilmente
-    return token_cifrado.decode('utf-8')
+    return cifrador.encrypt(texto.encode("utf-8")).decode("utf-8")
+
 
 def desencriptar_texto(texto_cifrado):
-    """
-    Toma un texto encriptado de Redis (str) y lo devuelve en texto plano (str).
-    """
+    """Token Fernet (str) -> str legible."""
     if not texto_cifrado:
         return ""
-        
     try:
-        # Convertimos el string devuelta a bytes para que Fernet lo entienda
-        token_bytes = texto_cifrado.encode('utf-8')
-        texto_plano_bytes = cifrador.decrypt(token_bytes)
-        
-        # Devolvemos el texto legible
-        return texto_plano_bytes.decode('utf-8')
-    except Exception as e:
-        return f"[Error de desencriptación]"
+        return cifrador.decrypt(texto_cifrado.encode("utf-8")).decode("utf-8")
+    except (InvalidToken, ValueError):
+        return "[Error de desencriptación]"
 
-# ==========================================
-# ZONA DE PRUEBAS (Se ignora al importar)
-# ==========================================
+
+# ---------------------------- Bytes (fotografías) -------------------------
+def encriptar_bytes(datos):
+    """bytes (p. ej. un JPG) -> bytes cifrados. Se guardan como BinData."""
+    if not datos:
+        return None
+    return cifrador.encrypt(bytes(datos))
+
+
+def desencriptar_bytes(datos_cifrados):
+    if not datos_cifrados:
+        return None
+    try:
+        return cifrador.decrypt(bytes(datos_cifrados))
+    except (InvalidToken, ValueError):
+        return None
+
+
+# ---------------------------- Persona completa ----------------------------
+def cifrar_persona(datos):
+    """Recibe la persona en claro y regresa una copia lista para MongoDB."""
+    doc = dict(datos)
+    for campo in CAMPOS_CIFRADOS:
+        valor = doc.get(campo)
+        if valor:
+            doc[campo] = encriptar_texto(valor)
+        else:
+            doc.pop(campo, None)  # opcional vacío: no se guarda
+    if doc.get("foto"):
+        doc["foto"] = encriptar_bytes(doc["foto"])
+    else:
+        doc.pop("foto", None)
+    return doc
+
+
+def descifrar_persona(doc):
+    """Recibe el documento de MongoDB y regresa la persona legible."""
+    if not doc:
+        return None
+    datos = dict(doc)
+    for campo in CAMPOS_CIFRADOS:
+        datos[campo] = desencriptar_texto(doc.get(campo, ""))
+    datos["foto"] = desencriptar_bytes(doc.get("foto"))
+    return datos
+
+
 if __name__ == "__main__":
-    # Si ejecutas este archivo directamente, probará que todo funcione
-    mensaje_original = "David Herrera, Tel: 7771234567"
-    print(f"Original: {mensaje_original}")
-    
-    encriptado = encriptar_texto(mensaje_original)
-    print(f"Encriptado (Lo que verá Redis): {encriptado}")
-    
-    desencriptado = desencriptar_texto(encriptado)
-    print(f"Desencriptado (Lo que verá el GUI): {desencriptado}")
+    original = "David Herrera, Tel: 7771234567"
+    cifrado = encriptar_texto(original)
+    print("Original:   ", original)
+    print("En MongoDB: ", cifrado)
+    print("Descifrado: ", desencriptar_texto(cifrado))
