@@ -33,7 +33,7 @@ def solo_id(texto):
 class AplicacionBiblioteca:
     def __init__(self, root):
         self.root = root
-        self.root.title("Gestor de biblioteca — MongoDB + Chroma")
+        self.root.title("Gestor de biblioteca")
         self.root.geometry("1280x780")
         self.root.minsize(900, 550)
 
@@ -79,10 +79,11 @@ class AplicacionBiblioteca:
             messagebox.showerror("Dato inválido", str(e), parent=parent)
         except WriteError as e:
             # Por ejemplo: el documento no cumplió el $jsonSchema
-            messagebox.showerror("MongoDB rechazó el documento",
-                                 f"{e.details.get('errmsg', e)}", parent=parent)
+            messagebox.showerror("Datos no válidos",
+                                 "La base de datos rechazó el registro porque no cumple el formato requerido.",
+                                 parent=parent)
         except PyMongoError as e:
-            messagebox.showerror("Error de MongoDB", str(e), parent=parent)
+            messagebox.showerror("Error de base de datos", str(e), parent=parent)
         except Exception as e:
             messagebox.showerror("Error", f"{type(e).__name__}: {e}", parent=parent)
         finally:
@@ -203,7 +204,7 @@ class AplicacionBiblioteca:
 
         contenedor = ttk.Frame(ventana)
         contenedor.pack(fill='both', expand=True, padx=20, pady=(20, 10))
-        frame = ttk.LabelFrame(contenedor, text="Datos del Libro (MongoDB)", padding=15)
+        frame = ttk.LabelFrame(contenedor, text="Datos del Libro", padding=15)
         frame.pack(side='left', fill='both', expand=True)
 
         vars_libro = {}
@@ -248,7 +249,7 @@ class AplicacionBiblioteca:
             ttk.Checkbutton(frame, text="Disponible", variable=var_disponible).grid(row=fila, column=1, sticky='w', padx=5)
 
         fila += 1
-        ttk.Label(frame, text="Sinopsis* (Chroma):").grid(row=fila, column=0, sticky='ne', padx=5, pady=8)
+        ttk.Label(frame, text="Sinopsis*:").grid(row=fila, column=0, sticky='ne', padx=5, pady=8)
         txt_sinopsis = tk.Text(frame, height=7, width=62, wrap="word")
         txt_sinopsis.grid(row=fila, column=1, columnspan=3, padx=5, pady=8, sticky='w')
         sinopsis_original = bd.obtener_sinopsis(libro_data["_id"]) if editando else ""
@@ -295,15 +296,10 @@ class AplicacionBiblioteca:
                 bd.crear_libro(doc, sinopsis, estado_portada["datos"])
                 return True
 
-            ok, recalculado = self.ejecutar(operacion, ventana, ocupado=True)
+            ok, _ = self.ejecutar(operacion, ventana, ocupado=True)
             if not ok:
                 return
-            if editando:
-                detalle = ("La sinopsis cambió: se recalculó su vector en Chroma." if recalculado
-                           else "Solo cambiaron metadatos: se actualizó MongoDB y el vector se conservó.")
-            else:
-                detalle = "Se guardó la ficha en MongoDB y el vector de la sinopsis en Chroma."
-            messagebox.showinfo("Éxito", f"Libro '{datos['id']}' guardado.\n{detalle}", parent=ventana)
+            messagebox.showinfo("Éxito", "Libro guardado con éxito.", parent=ventana)
             self.evento_mostrar_todos_libros()
             ventana.destroy()
 
@@ -382,7 +378,7 @@ class AplicacionBiblioteca:
             messagebox.showinfo("Selecciona un libro", "Busca el libro y selecciónalo en la tabla.")
             return
         titulo = self.tree_libros.item(self.tree_libros.selection()[0])['values'][1]
-        if messagebox.askyesno("Confirmar", f"¿Borrar '{titulo}' ({id_lib}) de MongoDB y de Chroma?"):
+        if messagebox.askyesno("Confirmar", f"¿Borrar '{titulo}' ({id_lib}) del catálogo?"):
             ok, _ = self.ejecutar(lambda: bd.borrar_libro(id_lib))
             if ok:
                 self.evento_mostrar_todos_libros()
@@ -411,7 +407,7 @@ class AplicacionBiblioteca:
         if not ok:
             return
         cargados, errores = resultado
-        mensaje = f"Se cargaron {cargados} libros en MongoDB y Chroma."
+        mensaje = f"Se cargaron {cargados} libros al catálogo."
         if errores:
             mensaje += "\n\nFilas con error (no se cargaron):\n" + "\n".join(errores[:15])
         (messagebox.showwarning if errores else messagebox.showinfo)("Carga por lote", mensaje)
@@ -439,7 +435,7 @@ class AplicacionBiblioteca:
         frame_tabla, self.tree_personas = self.crear_tabla(cuerpo, columnas, selectmode="browse")
         frame_tabla.pack(side='left', fill='both', expand=True)
 
-        panel = ttk.LabelFrame(cuerpo, text="Fotografía (descifrada)", padding=8)
+        panel = ttk.LabelFrame(cuerpo, text="Fotografía", padding=8)
         panel.pack(side='right', fill='y', padx=(10, 0))
         self.lbl_prev_foto = ttk.Label(panel, text="Selecciona una persona", anchor='center', width=22)
         self.lbl_prev_foto.pack()
@@ -520,7 +516,7 @@ class AplicacionBiblioteca:
             w.grid(row=fila, column=col + 1, padx=5, pady=8, sticky="w")
             vars_per[clave] = w
 
-        fp = ttk.LabelFrame(izquierda, text="Datos Personales (cifrados)")
+        fp = ttk.LabelFrame(izquierda, text="Datos Personales")
         fp.pack(fill="x", pady=10)
         entrada(fp, "nombre", "Nombre(s)*:", 0, 0)
         entrada(fp, "apellido_paterno", "Ap. Paterno*:", 0, 2, 18)
@@ -552,12 +548,12 @@ class AplicacionBiblioteca:
         ttk.Button(frame_foto, text="📷 Seleccionar", command=elegir_foto).pack(fill="x", pady=2)
         ttk.Button(frame_foto, text="Quitar", command=quitar_foto).pack(fill="x", pady=2)
 
-        fc = ttk.LabelFrame(ventana, text="Contacto (cifrado en MongoDB)")
+        fc = ttk.LabelFrame(ventana, text="Contacto")
         fc.pack(fill="x", padx=15, pady=10)
         entrada(fc, "correo", "Correo Electrónico*:", 0, 0, 35)
         entrada(fc, "telefono", "Teléfono (10 dígitos)*:", 0, 2)
 
-        fd = ttk.LabelFrame(ventana, text="Dirección (calle y colonia cifradas)")
+        fd = ttk.LabelFrame(ventana, text="Dirección")
         fd.pack(fill="x", padx=15, pady=10)
         entrada(fd, "calle_numero", "Calle y Número:", 0, 0)
         entrada(fd, "colonia", "Colonia:", 0, 2, 20)
@@ -616,7 +612,7 @@ class AplicacionBiblioteca:
             datos["foto"] = estado_foto["datos"]
             ok, _ = self.ejecutar(lambda: bd.guardar_persona(datos), ventana)
             if ok:
-                messagebox.showinfo("Éxito", "Persona guardada en MongoDB con sus datos personales cifrados.", parent=ventana)
+                messagebox.showinfo("Éxito", "Persona guardada con éxito.", parent=ventana)
                 self.evento_mostrar_todas_personas()
                 self.evento_mostrar_personas_prestamos()
                 ventana.destroy()
@@ -696,7 +692,7 @@ class AplicacionBiblioteca:
         ventana.resizable(False, False)
         ventana.grab_set()
 
-        frame = ttk.LabelFrame(ventana, text="Datos del Préstamo (transacción MongoDB)", padding=10)
+        frame = ttk.LabelFrame(ventana, text="Datos del Préstamo", padding=10)
         frame.pack(fill="both", expand=True, padx=15, pady=15)
 
         ttk.Label(frame, text="Usuario* (ID o elige de la lista):").pack(anchor="w", pady=(5, 2))
@@ -738,7 +734,7 @@ class AplicacionBiblioteca:
         ventana.resizable(False, False)
         ventana.grab_set()
 
-        frame = ttk.LabelFrame(ventana, text="Datos de la Devolución (transacción MongoDB)", padding=10)
+        frame = ttk.LabelFrame(ventana, text="Datos de la Devolución", padding=10)
         frame.pack(fill="both", expand=True, padx=15, pady=15)
 
         ttk.Label(frame, text="Usuario*:").pack(anchor="w", pady=(5, 2))

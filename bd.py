@@ -321,7 +321,7 @@ def cargar_lote(filas, obtener_portada_fila=None):
     except BulkWriteError as e:
         for err in e.details.get("writeErrors", []):
             rechazados.add(err["index"])
-            errores.append(f"{docs[err['index']]['_id']}: MongoDB lo rechazó ({err.get('errmsg', 'error')})")
+            errores.append(f"{docs[err['index']]['_id']}: no cumple el formato requerido por la base de datos")
 
     # 2) Chroma: SOLO los que quedaron en MongoDB, para que ambas bases coincidan
     ok = [i for i in range(len(docs)) if i not in rechazados]

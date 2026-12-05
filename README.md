@@ -24,7 +24,11 @@ aviso.py              Texto del aviso de privacidad (LFPDPPP)
 config.py             Conexiones, modelo y listas cerradas
 evidencia_explain.py  Evidencia de explain() antes/después de los índices
 d_modelo.py           Descarga previa del modelo (opcional)
-datos/libros.csv      Archivo de carga por lote (32 libros)
+datos/libros.csv      Archivo de carga por lote (32 libros, todos los campos)
+datos/libros_espacio.csv  Archivo de carga por lote (70 libros, todos los campos)
+datos_demo.py         Carga libros, 5 personas y préstamos de demostración
+verificar_integridad.py  Verificación de solo lectura de la base real
+pruebas/              Pruebas automáticas por módulo (base aislada)
 ```
 
 ## Instalación
@@ -92,6 +96,31 @@ Si MongoDB no es replica set, avisa que los préstamos no funcionarán.
 
 `portada` es opcional: la ruta de una imagen, relativa a la carpeta del CSV (por ejemplo `portadas/libro01.jpg`).
 Los ISBN y editoriales del archivo de ejemplo son ilustrativos.
+
+## Datos de demostración
+
+```powershell
+python datos_demo.py
+```
+
+Carga `datos/libros_espacio.csv` (70 libros), 5 personas ficticias con fotografía y préstamos de ejemplo:
+una persona en el límite de 3 libros y una devolución en el historial. Se puede ejecutar varias veces sin duplicar.
+
+## Pruebas e integridad
+
+Pruebas automáticas por módulo (cifrado, imágenes, `$jsonSchema`, libros, personas y préstamos).
+Corren sobre una base **aislada** (`biblioteca_pruebas`) y nunca tocan los datos reales:
+
+```powershell
+python -m unittest discover pruebas -v
+```
+
+Verificación de la base real. Solo lee: revisa la sincronía MongoDB–Chroma, los libros bloqueados contra
+los préstamos activos, el límite de 3, los tipos de datos, el cifrado, los esquemas y los índices:
+
+```powershell
+python verificar_integridad.py
+```
 
 ## Evidencia de índices
 
