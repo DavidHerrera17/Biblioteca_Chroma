@@ -127,3 +127,9 @@ class TestPrestamos(PruebaConBase):
         self.assertEqual([x["id"] for x in r], ["libro01", "libro02"])
         self.assertEqual(r[0]["titulo"], "Libro 1")
         self.assertEqual(bd.libros_prestados("2"), [])
+
+    def test_conteo_de_prestamos_activos_por_persona(self):
+        bd.realizar_prestamo("1", ["libro01", "libro02"])
+        bd.realizar_prestamo("2", ["libro03"])
+        bd.devolver_libros("2", ["libro03"])
+        self.assertEqual(bd.prestamos_activos_por_persona(), {"1": 2})

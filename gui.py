@@ -683,49 +683,187 @@ class AplicacionBiblioteca:
                 r["id"], r["nombre"], r["tipo_usuario"], r["total"], " | ".join(r["libros"]),
                 r["fecha"].strftime("%Y-%m-%d %H:%M") if r["fecha"] else ""))
 
-    def _opciones_personas(self):
-        return [f"{p['_id']} - {bd.nombre_completo(p)}" for p in bd.listar_personas()]
-
     def abrir_ventana_prestamo(self, id_usuario=""):
+        """Préstamo con el cursor: se elige la persona de una lista y se marcan los libros con clic."""
         ventana = tk.Toplevel(self.root)
         ventana.title("Registrar Préstamo")
-        ventana.resizable(False, False)
+        ventana.geometry("1100x620")
+        ventana.minsize(900, 500)
         ventana.grab_set()
 
-        frame = ttk.LabelFrame(ventana, text="Datos del Préstamo", padding=10)
-        frame.pack(fill="both", expand=True, padx=15, pady=15)
+        limite = config.LIMITE_PRESTAMOS
+        activos = bd.prestamos_activos_por_persona()
+        personas = [{"id": p["_id"], "nombre": bd.nombre_completo(p), "tipo": p.get("tipo_usuario", ""),
+                     "activos": activos.get(p["_id"], 0)} for p in bd.listar_personas()]
+        libros = {l["_id"]: l for l in bd.listar_libros(disponible=True)}
+        # libros: en el orden en que se marcaron; resultados: ids de la búsqueda (None = todos)
+        estado = {"persona": None, "libros": [], "resultados": None}
 
-        ttk.Label(frame, text="Usuario* (ID o elige de la lista):").pack(anchor="w", pady=(5, 2))
-        cmb_usuario = ttk.Combobox(frame, width=50, values=self._opciones_personas())
-        cmb_usuario.pack(pady=(0, 10))
-        cmb_usuario.set(id_usuario)
+        def cupo():
+            p = next((x for x in personas if x["id"] == estado["persona"]), None)
+            return limite - p["activos"] if p else limite
 
-        disponibles = [f"{l['_id']} - {l['titulo']}" for l in bd.listar_libros(disponible=True)]
-        cajas = []
-        for etiqueta in ["Libro 1 (obligatorio):", "Libro 2 (opcional):", "Libro 3 (opcional):"]:
-            ttk.Label(frame, text=etiqueta).pack(anchor="w", pady=(5, 2))
-            caja = ttk.Combobox(frame, width=50, values=disponibles)
-            caja.pack(pady=(0, 5))
-            cajas.append(caja)
+        cuerpo = ttk.Frame(ventana)
+        cuerpo.pack(fill="both", expand=True, padx=15, pady=(15, 5))
+        cuerpo.columnconfigure(0, weight=2)
+        cuerpo.columnconfigure(1, weight=3)
+        cuerpo.rowconfigure(0, weight=1)
+
+        # ---------- 1. Persona ----------
+        f_per = ttk.LabelFrame(cuerpo, text="1. Elige a la persona", padding=8)
+        f_per.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        frame_t, tree_per = self.crear_tabla(f_per, [("id", "ID", 40, "center"), ("nombre", "Nombre", 190, "w"),
+                                                      ("tipo", "Tipo", 70, "center"),
+                                                      ("prestamos", "Préstamos", 75, "center")],
+                                             selectmode="browse")
+        frame_t.pack(fill="both", expand=True)
+        tree_per.tag_configure("lleno", foreground="gray")
+
+        # ---------- 2. Libros ----------
+        f_lib = ttk.LabelFrame(cuerpo, text=f"2. Haz clic en los libros que se lleva (máximo {limite})", padding=8)
+        f_lib.grid(row=0, column=1, sticky="nsew")
+        fila = ttk.Frame(f_lib)
+        fila.pack(fill="x", pady=(0, 6))
+        ttk.Label(fila, text="Describe de qué trata:").pack(side="left")
+        ent_lib = ttk.Entry(fila)
+        ent_lib.pack(side="left", fill="x", expand=True, padx=5)
+        ttk.Button(fila, text="🔍 Buscar", command=lambda: buscar_libros()).pack(side="left", padx=(0, 4))
+        ttk.Button(fila, text="Ver todos", command=lambda: ver_todos()).pack(side="left")
+        frame_t, tree_lib = self.crear_tabla(f_lib, [("marca", "", 30, "center"), ("id", "ID", 65, "center"),
+                                                      ("titulo", "Título", 240, "w"), ("autor", "Autor", 150, "w"),
+                                                      ("genero", "Género", 105, "center")],
+                                             selectmode="none")
+        frame_t.pack(fill="both", expand=True)
+        tree_lib.tag_configure("marcado", background="#cfe3ff")
+
+        # ---------- Resumen y botones ----------
+        lbl_resumen = ttk.Label(ventana, text="", wraplength=1000, justify="left")
+        lbl_resumen.pack(fill="x", padx=15, pady=(6, 0))
+        botones = ttk.Frame(ventana)
+        botones.pack(fill="x", padx=15, pady=(6, 15))
+        ttk.Button(botones, text="Cancelar", command=ventana.destroy).pack(side="right", padx=5)
+        btn_confirmar = ttk.Button(botones, text="☑ Confirmar Préstamo", state="disabled")
+        btn_confirmar.pack(side="right", padx=5)
+        ttk.Button(botones, text="Desmarcar libros", command=lambda: desmarcar_todo()).pack(side="right", padx=5)
+
+        def pintar_personas():
+            self.limpiar_treeview(tree_per)
+            for p in personas:
+                tree_per.insert("", tk.END, iid=p["id"], values=(p["id"], p["nombre"], p["tipo"],
+                                                                 f"{p['activos']} de {limite}"),
+                                tags=("lleno",) if p["activos"] >= limite else ())
+            if estado["persona"] and tree_per.exists(estado["persona"]):
+                tree_per.selection_set(estado["persona"])
+                tree_per.see(estado["persona"])
+
+        def pintar_libros():
+            self.limpiar_treeview(tree_lib)
+            if estado["resultados"] is None:
+                orden = list(libros)
+            else:
+                # Los ya marcados se quedan arriba aunque no salgan en la búsqueda
+                orden = [i for i in estado["libros"] if i not in estado["resultados"]] + estado["resultados"]
+            for id_lib in orden:
+                l = libros[id_lib]
+                marcado = id_lib in estado["libros"]
+                tree_lib.insert("", tk.END, iid=id_lib, tags=("marcado",) if marcado else (),
+                                values=("☑" if marcado else "☐", id_lib, l["titulo"], l["autor"], l.get("genero", "")))
+
+        def actualizar_resumen(aviso=""):
+            p = next((x for x in personas if x["id"] == estado["persona"]), None)
+            n = len(estado["libros"])
+            if not p:
+                texto = "Persona: (ninguna seleccionada)"
+            elif cupo() <= 0:
+                texto = f"Persona: {p['nombre']} — ya tiene {limite} libros prestados; debe devolver alguno antes."
+            elif p["activos"] == 0:
+                texto = f"Persona: {p['nombre']} — no tiene libros prestados; puede llevar hasta {cupo()}."
+            else:
+                texto = f"Persona: {p['nombre']} — tiene {p['activos']} prestado(s); puede llevar {cupo()} más."
+            titulos = ", ".join(libros[i]["titulo"] for i in estado["libros"]) or "(ninguno)"
+            texto += f"\nLibros seleccionados ({n}): {titulos}"
+            if aviso:
+                texto += f"\n⚠ {aviso}"
+            excede = p is not None and n > cupo()
+            lbl_resumen.configure(text=texto, foreground="#b00020" if (aviso or excede or (p and cupo() <= 0)) else "")
+            btn_confirmar.configure(state="normal" if p and 1 <= n <= cupo() else "disabled")
+
+        def al_elegir_persona(event=None):
+            sel = tree_per.selection()
+            estado["persona"] = sel[0] if sel else None
+            aviso = ""
+            if estado["persona"] and len(estado["libros"]) > cupo():
+                aviso = f"Esta persona solo puede llevar {max(cupo(), 0)} libro(s); desmarca los que sobran."
+            actualizar_resumen(aviso)
+
+        def alternar_libro(id_lib):
+            if id_lib in estado["libros"]:
+                estado["libros"].remove(id_lib)
+            elif estado["persona"] and cupo() <= 0:
+                ventana.bell()  # el resumen ya explica que debe devolver alguno
+                return
+            elif len(estado["libros"]) >= cupo():
+                ventana.bell()
+                actualizar_resumen(f"Solo puede llevar {cupo()} libro(s); desmarca uno para cambiarlo."
+                                   if estado["persona"] else f"Máximo {limite} libros por persona.")
+                return
+            else:
+                estado["libros"].append(id_lib)
+            marcado = id_lib in estado["libros"]
+            tree_lib.item(id_lib, tags=("marcado",) if marcado else (),
+                          values=("☑" if marcado else "☐", *tree_lib.item(id_lib, "values")[1:]))
+            actualizar_resumen()
+
+        def al_clic_libro(event):
+            fila_id = tree_lib.identify_row(event.y)
+            if fila_id:
+                tree_lib.focus(fila_id)
+                alternar_libro(fila_id)
+
+        def buscar_libros():
+            texto = ent_lib.get().strip()
+            if not texto:
+                ver_todos()
+                return
+            ok, encontrados = self.ejecutar(lambda: bd.buscar_disponibles_semantico(texto), ventana, ocupado=True)
+            if ok:
+                estado["resultados"] = [d["_id"] for d in encontrados if d["_id"] in libros]
+                pintar_libros()
+                f_lib.configure(text=f"2. Haz clic en los libros que se lleva (máximo {limite}) — "
+                                     f"{len(estado['resultados'])} más parecidos a \"{texto}\"")
+
+        def ver_todos():
+            ent_lib.delete(0, tk.END)
+            estado["resultados"] = None
+            pintar_libros()
+            f_lib.configure(text=f"2. Haz clic en los libros que se lleva (máximo {limite})")
+
+        def desmarcar_todo():
+            estado["libros"].clear()
+            pintar_libros()
+            actualizar_resumen()
 
         def confirmar():
-            id_per = solo_id(cmb_usuario.get())
-            ids = [solo_id(c.get()) for c in cajas if c.get().strip()]
-            if not id_per or not ids:
-                messagebox.showwarning("Faltan datos", "Indica el usuario y al menos un libro.", parent=ventana)
-                return
-            ok, msj = self.ejecutar(lambda: bd.realizar_prestamo(id_per, ids), ventana)
+            ids = list(estado["libros"])
+            ok, msj = self.ejecutar(lambda: bd.realizar_prestamo(estado["persona"], ids), ventana)
             if ok:
-                messagebox.showinfo("Éxito", msj, parent=ventana)
+                titulos = "\n".join(f"• {libros[i]['titulo']}" for i in ids)
+                messagebox.showinfo("Éxito", f"{msj}\n\n{titulos}", parent=ventana)
                 self.evento_mostrar_personas_prestamos()
                 self.evento_mostrar_todos_libros()
                 ventana.destroy()
 
-        botones = ttk.Frame(ventana)
-        botones.pack(fill="x", padx=15, pady=(0, 15))
-        ttk.Button(botones, text="Cancelar", command=ventana.destroy).pack(side="right", padx=5)
-        ttk.Button(botones, text="☑ Confirmar Préstamo", command=confirmar).pack(side="right", padx=5)
-        (cajas[0] if id_usuario else cmb_usuario).focus_set()
+        btn_confirmar.configure(command=confirmar)
+        tree_per.bind("<<TreeviewSelect>>", al_elegir_persona)
+        tree_lib.bind("<ButtonRelease-1>", al_clic_libro)
+        tree_lib.bind("<space>", lambda e: tree_lib.focus() and alternar_libro(tree_lib.focus()))
+        ent_lib.bind("<Return>", lambda e: buscar_libros())
+
+        estado["persona"] = id_usuario if any(p["id"] == id_usuario for p in personas) else None
+        pintar_personas()
+        pintar_libros()
+        actualizar_resumen()
+        (ent_lib if estado["persona"] else tree_per).focus_set()
 
     def abrir_ventana_devolucion(self, id_usuario=""):
         ventana = tk.Toplevel(self.root)

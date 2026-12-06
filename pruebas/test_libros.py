@@ -158,6 +158,16 @@ class TestBusquedaYFiltros(PruebaConBase):
         self.assertEqual(len(bd.listar_libros(disponible=True)), 4)
         self.assertEqual([d["_id"] for d in bd.listar_libros(genero="terror", anio_max=1900)], ["libro05"])
 
+    def test_busqueda_semantica_solo_disponibles(self):
+        bd.guardar_persona(persona("1"))
+        bd.realizar_prestamo("1", ["libro02"])  # It (el payaso) queda prestado
+        r = bd.buscar_disponibles_semantico("payaso que asusta niños")
+        ids = [d["_id"] for d in r]
+        self.assertNotIn("libro02", ids)
+        self.assertEqual(len(ids), 4)
+        self.assertTrue(all(d["disponible"] for d in r))
+        self.assertEqual(len(bd.buscar_disponibles_semantico("magia", n=2)), 2)
+
     def test_catalogo_ordenado_por_numero(self):
         bd.crear_libro(libro("libro10"), SINOPSIS["libro01"])
         ids = [d["_id"] for d in bd.listar_libros()]

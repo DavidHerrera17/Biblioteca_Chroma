@@ -264,16 +264,16 @@ def listar_libros(genero=None, anio_min=None, anio_max=None, disponible=None):
     return sorted(libros.find(filtro, SIN_PORTADA), key=orden_por_id)
 
 
-def buscar_libro_semantico(texto, n=config.RESULTADOS_BUSQUEDA):
-    """Chroma regresa ids ordenados por parecido -> MongoDB regresa las fichas."""
+def _busqueda_semantica(texto, n_chroma, filtro_mongo=None):
+    """Chroma regresa ids ordenados por parecido -> MongoDB regresa las fichas (con filtro opcional)."""
     total = coleccion_sinopsis.count()
     if total == 0:
         return []
     r = coleccion_sinopsis.query(query_embeddings=embeddings.vectorizar_consulta(texto),
-                                 n_results=min(n, total), include=["distances", "metadatas"])
+                                 n_results=min(n_chroma, total), include=["distances", "metadatas"])
     ids = [m.get("id", i) for i, m in zip(r["ids"][0], r["metadatas"][0])]
     distancias = dict(zip(ids, r["distances"][0]))
-    fichas = {d["_id"]: d for d in libros.find({"_id": {"$in": ids}}, SIN_PORTADA)}
+    fichas = {d["_id"]: d for d in libros.find({"_id": {"$in": ids}, **(filtro_mongo or {})}, SIN_PORTADA)}
     resultado = []
     for id_libro in ids:  # conservamos el orden de parecido de Chroma
         if id_libro in fichas:
@@ -281,6 +281,19 @@ def buscar_libro_semantico(texto, n=config.RESULTADOS_BUSQUEDA):
             ficha["similitud"] = round(1 - distancias[id_libro], 3)
             resultado.append(ficha)
     return resultado
+
+
+def buscar_libro_semantico(texto, n=config.RESULTADOS_BUSQUEDA):
+    return _busqueda_semantica(texto, n)
+
+
+def buscar_disponibles_semantico(texto, n=10):
+    """Búsqueda semántica solo entre libros disponibles (ventana de préstamo).
+
+    La disponibilidad vive en MongoDB, no en Chroma: se ordena todo el catálogo
+    por parecido y MongoDB deja solo los disponibles; se regresan los n mejores.
+    """
+    return _busqueda_semantica(texto, coleccion_sinopsis.count(), {"disponible": True})[:n]
 
 
 def cargar_lote(filas, obtener_portada_fila=None):
@@ -437,6 +450,12 @@ def devolver_libros(id_persona, ids_libros):
     with cliente.start_session() as sesion:
         sesion.with_transaction(operacion)
     return f"Se devolvieron {len(ids_libros)} libro(s) al catálogo."
+
+
+def prestamos_activos_por_persona():
+    """{persona_id: número de libros que tiene prestados ahora}."""
+    pipeline = [{"$match": {"activo": True}}, {"$group": {"_id": "$persona_id", "n": {"$sum": 1}}}]
+    return {d["_id"]: d["n"] for d in prestamos.aggregate(pipeline)}
 
 
 def libros_prestados(id_persona):
